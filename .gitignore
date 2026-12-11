@@ -30,3 +30,9 @@ erl_crash.dump
 # runtime publish/validation state markers (never commit)
 .release-published
 .cache/
+
+.version_for_pre_push
+
+.compile-hash
+
+__pycache__/
