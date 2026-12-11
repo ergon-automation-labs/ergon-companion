@@ -416,7 +416,13 @@ defmodule BotArmyCompanion.Letters.Mission do
         BotArmyLibraryRuntime.LeaderElection.leader?("companion")
       end)
 
-    check.() == true
+    # `LeaderElection.leader?/1` answers `true`, `false`, or `:unknown` (no live
+    # election to ask, 2026-12-11). Storage requires the lease that lets the letter be
+    # kept, so anything but a definite `true` is a no.
+    case check.() do
+      true -> true
+      _ -> false
+    end
   rescue
     _ -> false
   catch
