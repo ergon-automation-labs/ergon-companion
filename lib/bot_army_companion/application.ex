@@ -97,7 +97,7 @@ defmodule BotArmyCompanion.Application do
   # Skip workers if running during database migrations (release.eval context)
   # Set during Salt deployment: `export BOT_SKIP_WORKERS=true` before running migrations
   defp skip_workers? do
-    System.get_env("BOT_SKIP_WORKERS") == "true"
+    System.get_env("BOT_SKIP_WORKERS", "false") == "true"
   end
 
   defp parse_role("standby"), do: :standby
