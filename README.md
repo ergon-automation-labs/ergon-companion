@@ -60,6 +60,21 @@ areas/companion/observations/YYYY-MM-DD-angle-N.md
 
 **Writing**: Direct NATS `para.fs.write` via `ParaClient.write_file()` in HeartbeatHandler.
 
+Air and mini run separate NATS clusters, so the reflection handler's own
+`para.fs.write` may find no responder on this node's broker. Only then does it ask
+air's broker directly, through `BotArmyLibraryRuntime.NATS.RemoteCluster` (which owns
+the link's lifetime and refuses the fleet broker from a test run). The address comes
+from configuration, never from a literal in the handler:
+
+| Variable | Where it comes from | Default |
+| --- | --- | --- |
+| `AIR_TAILSCALE_IP` | `pillar:mini:air_tailscale_ip` | `100.90.128.89` |
+| `AIR_NATS_PORT` | `pillar:mini:air_nats_port` | `4222` |
+
+On a node whose local cluster *is* air's (companion runs on air today), the retry
+reaches the same broker and fails the same way. It exists for the move to mini,
+which the pillar has staged (`services:bots:companion:enabled = False`).
+
 ## Testing & Development
 
 ```bash

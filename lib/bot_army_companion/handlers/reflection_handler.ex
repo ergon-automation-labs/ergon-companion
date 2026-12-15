@@ -9,6 +9,7 @@ defmodule BotArmyCompanion.Handlers.ReflectionHandler do
   require Logger
 
   alias BotArmyLibraryRuntime.NATS.Publisher
+  alias BotArmyLibraryRuntime.NATS.RemoteCluster
   alias BotArmyCompanion.JobStatus
   alias BotArmyCompanion.Private
   alias BotArmyCompanion.Wins
@@ -805,8 +806,7 @@ defmodule BotArmyCompanion.Handlers.ReflectionHandler do
         {:ok, "written"}
 
       {:error, "No responders available for para.fs.write"} ->
-        # If on mini and PARA not found, try connecting to air's NATS directly
-        Logger.info("para.fs.write: No responders on local NATS, trying air's NATS")
+        Logger.info("para.fs.write: No responders on this node's broker")
         call_para_on_air(payload, relative_path)
 
       error ->
@@ -815,48 +815,82 @@ defmodule BotArmyCompanion.Handlers.ReflectionHandler do
     end
   end
 
+  # PARA's responder may live on the other node's broker: air and mini run separate
+  # NATS clusters. That makes this a cross-cluster request, and it goes through
+  # RemoteCluster rather than a hand-rolled Gnat link, because that module is where a
+  # literal port cannot be, the link is closed on every path, and a test run is
+  # refused the fleet's broker. (This call site used to do all three by hand, and got
+  # each of them wrong: `port: 4222` hardcoded, `Gnat.close/1` — a function that does
+  # not exist — and no test-run guard at all.)
   defp call_para_on_air(payload, relative_path) do
-    # Connect to air's NATS via Tailscale (mini and air are on separate NATS clusters)
-    # Air's Tailscale IP is configured in the pillar (air_tailscale_ip)
     air_host = BotArmyLibraryRuntime.ConfigLoader.get("AIR_TAILSCALE_IP", "100.90.128.89")
+    air_port = air_port()
+    subject = "para.fs.write"
 
-    Logger.info("para.fs.write: Connecting to air's NATS at #{air_host}:4222")
+    Logger.info("para.fs.write: asking air's broker at #{air_host}:#{air_port}")
 
-    case Gnat.start_link(name: :para_air_conn, host: air_host, port: 4222) do
-      {:ok, conn} ->
-        result =
-          Gnat.request(conn, "para.fs.write", Jason.encode!(payload), receive_timeout: 5_000)
+    case RemoteCluster.request(air_host, air_port, subject, Jason.encode!(payload),
+           receive_timeout: 5_000
+         ) do
+      {:ok, body} ->
+        interpret_para_reply(body, relative_path, "air")
 
-        Gnat.close(conn)
+      {:error, :fleet_broker_in_test} ->
+        Logger.warning(
+          "para.fs.write: refusing air's broker from a test run (the request was not sent)"
+        )
 
-        case result do
-          {:ok, msg} ->
-            case Jason.decode(msg.body) do
-              {:ok, response} ->
-                if Map.get(response, "ok", false) do
-                  Logger.info("para.fs.write succeeded via air NATS for #{relative_path}")
-                  {:ok, "written"}
-                else
-                  reason = Map.get(response, "error", "unknown error")
-                  Logger.error("para.fs.write rejected via air: #{reason}")
-                  {:error, "para.fs.write rejected: #{reason}"}
-                end
+        {:error, "para.fs.write refused the fleet broker in a test run"}
 
-              {:error, _} ->
-                Logger.info("para.fs.write succeeded via air NATS for #{relative_path}")
-                {:ok, "written"}
-            end
-
-          {:error, :timeout} ->
-            {:error, "para.fs.write timeout via air NATS"}
-
-          {:error, reason} ->
-            {:error, "para.fs.write failed via air NATS: #{inspect(reason)}"}
-        end
+      {:error, :timeout} ->
+        {:error, "para.fs.write timeout via air's broker"}
 
       {:error, reason} ->
-        Logger.error("Could not connect to air's NATS for para.fs.write: #{inspect(reason)}")
+        Logger.error("para.fs.write: air's broker did not answer: #{inspect(reason)}")
         {:error, "Could not reach PARA on air"}
+    end
+  end
+
+  # The port belongs to the deployment, not to this module. Salt writes AIR_NATS_PORT
+  # into the bot's config file from the pillar; 4222 is only this expression's default
+  # because that is the fleet's broker port on both nodes.
+  defp air_port do
+    case BotArmyLibraryRuntime.ConfigLoader.get("AIR_NATS_PORT", "4222") do
+      port when is_integer(port) ->
+        port
+
+      port ->
+        case Integer.parse(to_string(port)) do
+          {value, _rest} ->
+            value
+
+          :error ->
+            Logger.warning("para.fs.write: AIR_NATS_PORT=#{inspect(port)} is not a port; using 4222")
+            4222
+        end
+    end
+  end
+
+  defp interpret_para_reply(body, relative_path, via) do
+    case Jason.decode(body) do
+      {:ok, %{"ok" => true}} ->
+        Logger.info("para.fs.write succeeded via #{via} for #{relative_path}")
+        {:ok, "written"}
+
+      {:ok, %{"ok" => false} = response} ->
+        reason = Map.get(response, "error", "unknown error")
+        Logger.error("para.fs.write rejected via #{via}: #{reason}")
+        {:error, "para.fs.write rejected: #{reason}"}
+
+      {:ok, _unexpected} ->
+        # A responder that answers 200-shaped but not ok:true is still a write we
+        # cannot confirm; say so instead of claiming success.
+        Logger.error("para.fs.write: #{via} answered without an ok field")
+        {:error, "para.fs.write: unrecognised reply from #{via}"}
+
+      {:error, _} ->
+        Logger.error("para.fs.write: #{via} answered with a non-JSON body")
+        {:error, "para.fs.write: non-JSON reply from #{via}"}
     end
   end
 
