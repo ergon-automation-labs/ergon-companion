@@ -96,7 +96,7 @@ defmodule BotArmyCompanion.NATS.Consumer do
     },
     %{
       subject: "events.llm.job.completed",
-      type: :pubsub,
+      type: :subscribe,
       description:
         "the llm bot rings when a backgrounded chat job ends; the words are fetched by id, never carried here"
     },
@@ -269,26 +269,40 @@ defmodule BotArmyCompanion.NATS.Consumer do
   @impl true
   def handle_info({:msg, msg}, state) do
     BotArmyLibraryRuntime.Tracing.with_consumer_span(msg.topic, Map.get(msg, :headers), fn ->
-      Logger.info(
-        "DEBUG: Received NATS message on subject: #{msg.topic}, reply_to=#{inspect(Map.get(msg, :reply_to))}"
-      )
+      try do
+        Logger.info(
+          "DEBUG: Received NATS message on subject: #{msg.topic}, reply_to=#{inspect(Map.get(msg, :reply_to))}"
+        )
 
-      # Two subjects arrive as bare JSON rather than an event envelope:
-      # companion.presence (witness chimes) and events.reflection.captured (her
-      # words, straight off the reflect screens).
-      case msg.topic do
-        "companion.presence" ->
-          handle_presence_update(msg)
+        # Two subjects arrive as bare JSON rather than an event envelope:
+        # companion.presence (witness chimes) and events.reflection.captured (her
+        # words, straight off the reflect screens).
+        case msg.topic do
+          "companion.presence" ->
+            handle_presence_update(msg)
 
-        "events.reflection.captured" ->
-          handle_reflection_captured(msg)
+          "events.reflection.captured" ->
+            handle_reflection_captured(msg)
 
-        _other ->
-          process_message(msg)
+          _other ->
+            process_message(msg)
+        end
+      rescue
+        e -> refuse_raised(msg, e)
+      catch
+        kind, reason -> refuse_raised(msg, {kind, reason})
       end
     end)
 
     {:noreply, state}
+  end
+
+  defp refuse_raised(msg, exception) do
+    Logger.error("[NATS] Consumer raised exception on #{msg.topic}: #{inspect(exception)}")
+
+    if msg.reply_to do
+      reply(msg, Reply.error("the door is alive, the handler was not: #{inspect(exception)}", :handler_raised))
+    end
   end
 
   defp process_message(msg) do
