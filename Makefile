@@ -2,37 +2,9 @@ SCRIPTS_DIRECTORY ?= $(abspath $(CURDIR)/../scripts)
 
 .PHONY: setup help deps compile test test-handlers test-stores test-nats test-integration test-full dialyzer coverage check format clean release test-release-smoke publish-release setup-hooks setup-db reset-db logs push-and-publish sync-release-version
 
-help:
-	@echo "Companion Bot"
-	@echo ""
-	@echo "Setup commands:"
-	@echo "  make setup           - Set up project (deps.get + install git hooks + setup database)"
-	@echo "  make setup-hooks     - Install git hooks for pre-push validation"
-	@echo "  make setup-db        - Create and migrate test database (required for testing)"
-	@echo "  make reset-db        - Drop and recreate test database (useful for troubleshooting)"
-	@echo ""
-	@echo "Development commands:"
-	@echo "  make test            - Run all tests"
-	@echo "  make credo           - Run linter"
-	@echo "  make dialyzer        - Run static analysis"
-	@echo "  make coverage        - Run tests with coverage"
-	@echo "  make check           - Run all checks (test, credo, dialyzer)"
-	@echo "  make format          - Format Elixir code"
-	@echo "  make clean           - Clean build artifacts"
-	@echo ""
-	@echo "Operations (deployed server logs):"
-	@echo "  make logs            - Tail server log with grc (auto-detected by repo name; make -C .. install-grc)"
-	@echo ""
-	@echo "Release commands:"
-	@echo "  make release         - Build OTP release locally"
-	@echo "  make publish-release - Build, package, and publish to GitHub"
-	@echo ""
-	@echo "Normal workflow:"
-	@echo "  git push             - Fast compile+test validation"
-	@echo "  make push-and-publish - Push then publish release asset"
-	@echo ""
 
-setup: init deps setup-hooks setup-db
+##@ Setup commands
+setup: init deps setup-hooks setup-db ## Set up project (deps.get + install git hooks + setup database)
 	@echo "✓ Setup complete!"
 	@echo ""
 	@echo "Next steps:"
@@ -41,13 +13,13 @@ setup: init deps setup-hooks setup-db
 	@echo "  3. Start developing!"
 	@echo ""
 
-setup-db:
+setup-db: ## Create and migrate test database (required for testing)
 	@echo "Setting up test database..."
 	@MIX_ENV=test $(MIX) ecto.create || true
 	@MIX_ENV=test $(MIX) ecto.migrate
 	@echo "✓ Test database created and migrations applied"
 
-reset-db:
+reset-db: ## Drop and recreate test database (useful for troubleshooting)
 	@echo "⚠️  Resetting test database (dropping and recreating)..."
 	@MIX_ENV=test $(MIX) ecto.drop || true
 	@MIX_ENV=test $(MIX) ecto.create
@@ -69,7 +41,8 @@ _compile-impl:
 	echo "✓ Compilation log: $$LOG_FILE"; \
 	exit $$rc
 
-test:
+##@ Development commands
+test: ## Run all tests
 	@BOT_NAME=companion; \
 	LOG_FILE="/tmp/test-$${BOT_NAME}-$$(date +%s).log"; \
 	echo "Running tests and logging to $$LOG_FILE..."; \
@@ -94,23 +67,24 @@ test-integration:
 test-full:
 	$(MIX) test --include integration --include nats_live --trace
 
-dialyzer: deps
+dialyzer: deps ## Run static analysis
 	$(MIX) dialyzer
 
-coverage:
+coverage: ## Run tests with coverage
 	$(MIX) coveralls
 
-check: test credo
+check: test credo ## Run all checks (test, credo, dialyzer)
 	@echo "All checks passed!"
 
-format:
+format: ## Format Elixir code
 	$(MIX) format
 
-clean:
+clean: ## Clean build artifacts
 	$(MIX) clean
 	rm -rf _build cover
 
-release: check
+##@ Release commands
+release: check ## Build OTP release locally
 	@echo "==============================================="
 	@echo "Building OTP release"
 	@echo "==============================================="
@@ -137,7 +111,7 @@ sync-release-version:
 	echo "$$VERSION" > .release-published; \
 	echo "✅ Synced release version: v$$VERSION ($$TIMESTAMP)"
 
-publish-release: release
+publish-release: release ## Build, package, and publish to GitHub
 	@if ! git rev-parse --git-dir > /dev/null 2>&1; then \
 		echo "❌ Not a git repository"; \
 		exit 1; \
@@ -183,9 +157,11 @@ publish-release: release
 	echo ""
 
 	@$(MAKE) publish-deploy-event TARGET=air
-push-and-publish: git-push publish-release
+##@ Normal workflow
+push-and-publish: git-push publish-release ## Push then publish release asset
 
-logs:
+##@ Operations (deployed server logs)
+logs: ## Tail server log with grc (auto-detected by repo name; make -C .. install-grc)
 	@$(SCRIPTS_DIRECTORY)/tail_bot_log.sh
 
 # Deployment targets that delegate to monorepo
@@ -257,3 +233,4 @@ $(warning bot_army_infra not found at $(BOT_ARMY_COMMON_MK) - shared targets una
 else
 include $(BOT_ARMY_COMMON_MK)
 endif
+HELP_TITLE := Companion Bot
