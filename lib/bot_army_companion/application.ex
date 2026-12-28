@@ -35,7 +35,9 @@ defmodule BotArmyCompanion.Application do
         # its own, and a test asserting on the bell needs it running.
         BotArmyCompanion.JobBell,
         # Autonomous trigger for mocking Doll00 via the Wife-Care mailbox.
-        BotArmyCompanion.Doll00Mocker
+        BotArmyCompanion.Doll00Mocker,
+        # Earnings protocol task and token manager.
+        BotArmyCompanion.Earnings.TaskManager
       ]
       |> maybe_add_repo()
       |> maybe_add_pulse_publisher()

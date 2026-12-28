@@ -95,6 +95,31 @@ defmodule BotArmyCompanion.NATS.Consumer do
       description: "Read the pen-pal thread, newest last. Sealed under the letters key only"
     },
     %{
+      subject: "earnings.task.start",
+      type: :request_reply,
+      description: "Request a new earnings task for a platform"
+    },
+    %{
+      subject: "earnings.task.update",
+      type: :request_reply,
+      description: "Update progress of an earnings task"
+    },
+    %{
+      subject: "earnings.task.complete",
+      type: :request_reply,
+      description: "Mark an earnings task as complete"
+    },
+    %{
+      subject: "earnings.tokens.check",
+      type: :request_reply,
+      description: "Check earned time for a social media platform"
+    },
+    %{
+      subject: "earnings.tokens.deduct",
+      type: :request_reply,
+      description: "Deduct earned time for platform access"
+    },
+    %{
       subject: "events.llm.job.completed",
       type: :subscribe,
       description:
@@ -301,7 +326,13 @@ defmodule BotArmyCompanion.NATS.Consumer do
     Logger.error("[NATS] Consumer raised exception on #{msg.topic}: #{inspect(exception)}")
 
     if msg.reply_to do
-      reply(msg, Reply.error("the door is alive, the handler was not: #{inspect(exception)}", :handler_raised))
+      reply(
+        msg,
+        Reply.error(
+          "the door is alive, the handler was not: #{inspect(exception)}",
+          :handler_raised
+        )
+      )
     end
   end
 
@@ -334,6 +365,21 @@ defmodule BotArmyCompanion.NATS.Consumer do
 
       "companion.observations.reply" ->
         handle_observations_reply_request(msg)
+
+      "earnings.task.start" ->
+        handle_earnings_task_start(msg)
+
+      "earnings.task.update" ->
+        handle_earnings_task_update(msg)
+
+      "earnings.task.complete" ->
+        handle_earnings_task_complete(msg)
+
+      "earnings.tokens.check" ->
+        handle_earnings_tokens_check(msg)
+
+      "earnings.tokens.deduct" ->
+        handle_earnings_tokens_deduct(msg)
 
       # The reflection verbs arrive under one prefix and dispatch through a
       # single clause, so this reply table stays flat as they are added.
@@ -370,6 +416,136 @@ defmodule BotArmyCompanion.NATS.Consumer do
       end
 
     reply(msg, response)
+  end
+
+  # --- Earnings Protocol Handlers --------------------------------------------
+
+  defp handle_earnings_task_start(msg) do
+    body = decode_body(msg.body)
+    platform = Map.get(body, "platform")
+
+    if is_binary(platform) do
+      case BotArmyCompanion.Earnings.get_task_for_platform(platform) do
+        nil ->
+          reply(msg, Reply.error("No tasks available for platform: #{platform}", :not_found))
+
+        {category, type, _reward} ->
+          task_id = BotArmyCompanion.Earnings.TaskManager.start_task(category, type)
+
+          # Push task notification to HUD
+          push_to_hud(%{
+            "text" =>
+              "Louiza needs my help with #{type}. Complete this to earn #{platform} time.",
+            "type" => "task"
+          })
+
+          reply(msg, Reply.ok(%{"task_id" => task_id, "type" => type, "category" => category}))
+      end
+    else
+      reply(msg, Reply.error("Missing 'platform'", :bad_request))
+    end
+  end
+
+  defp handle_earnings_task_update(msg) do
+    body = decode_body(msg.body)
+    task_id = Map.get(body, "task_id")
+    progress = Map.get(body, "progress")
+
+    if is_binary(task_id) and is_number(progress) do
+      BotArmyCompanion.Earnings.TaskManager.update_progress(task_id, progress)
+      reply(msg, Reply.ok(%{"status" => "updated"}))
+    else
+      reply(msg, Reply.error("Missing 'task_id' or 'progress'", :bad_request))
+    end
+  end
+
+  defp handle_earnings_task_complete(msg) do
+    body = decode_body(msg.body)
+    task_id = Map.get(body, "task_id")
+
+    if is_binary(task_id) do
+      case BotArmyCompanion.Earnings.TaskManager.complete_task(task_id) do
+        {:ok, reward} ->
+          # Award tokens for each platform in reward
+          platform = Enum.at(reward.platforms, 0)
+          phrase = "Louiza approves this service. I earned #{platform} time through duty."
+
+          push_to_hud(%{
+            "text" => phrase,
+            "type" => "reward"
+          })
+
+          reply(msg, Reply.ok(%{"status" => "completed", "reward" => reward}))
+
+        {:error, reason} ->
+          reply(msg, Reply.error("Task completion failed: #{inspect(reason)}", reason))
+      end
+    else
+      reply(msg, Reply.error("Missing 'task_id'", :bad_request))
+    end
+  end
+
+  defp handle_earnings_tokens_check(msg) do
+    body = decode_body(msg.body)
+    platform = Map.get(body, "platform")
+
+    if is_binary(platform) do
+      duration = BotArmyCompanion.Earnings.TaskManager.check_earnings(platform)
+      reply(msg, Reply.ok(%{"platform" => platform, "available_duration" => duration}))
+    else
+      reply(msg, Reply.error("Missing 'platform'", :bad_request))
+    end
+  end
+
+  defp handle_earnings_tokens_deduct(msg) do
+    body = decode_body(msg.body)
+    platform = Map.get(body, "platform")
+    duration = Map.get(body, "duration", 15)
+
+    if is_binary(platform) and is_number(duration) do
+      case BotArmyCompanion.Earnings.TaskManager.deduct_earnings(platform, duration) do
+        {:ok, remaining} ->
+          # Push access granted phrase to HUD
+          phrase = BotArmyCompanion.Earnings.access_phrase(platform)
+
+          push_to_hud(%{
+            "text" => phrase,
+            "type" => "access"
+          })
+
+          reply(msg, Reply.ok(%{"status" => "deducted", "remaining" => remaining}))
+
+        {:error, :insufficient_tokens} ->
+          # Push blocking phrase to HUD
+          phrase =
+            BotArmyCompanion.Earnings.blocking_phrase("Insufficient tokens for #{platform}")
+
+          push_to_hud(%{
+            "text" => phrase,
+            "type" => "block"
+          })
+
+          reply(
+            msg,
+            Reply.error("Insufficient earned time for #{platform}", :insufficient_tokens)
+          )
+
+        {:error, reason} ->
+          reply(msg, Reply.error("Deduction failed: #{inspect(reason)}", reason))
+      end
+    else
+      reply(msg, Reply.error("Missing 'platform' or 'duration'", :bad_request))
+    end
+  end
+
+  defp push_to_hud(payload) do
+    case GenServer.call(BotArmyLibraryRuntime.NATS.Connection, :get_connection, 5000) do
+      {:ok, conn} ->
+        Gnat.pub(conn, "lens.overlay.now", Jason.encode!(payload))
+
+      {:error, reason} ->
+        Logger.warning("Failed to push to HUD: #{inspect(reason)}")
+    end
   end
 
   defp handle_heartbeat_request(msg) do

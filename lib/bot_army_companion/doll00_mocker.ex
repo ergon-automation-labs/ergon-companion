@@ -15,7 +15,7 @@ defmodule BotArmyCompanion.Doll00Mocker do
   @max_interval_sec 4 * 60 * 60
 
   # Possible senders for mocking messages
-  @senders ["Doll01", "Doll02", "Doll03", "BotArmy.Core"]
+  @senders ["Doll01", "Doll02", "Doll03", "Nyx", "Skippy", "BotArmy.Core"]
 
   def start_link(opts \\ %{}) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -46,7 +46,7 @@ defmodule BotArmyCompanion.Doll00Mocker do
 
     payload = %{"sender" => sender}
 
-    case BotArmyLibraryRuntime.NATS.Request.request(
+    case BotArmyLibraryRuntime.NATS.Publisher.request(
            "wife_care.control_panel.mailbox.trigger",
            payload
          ) do
