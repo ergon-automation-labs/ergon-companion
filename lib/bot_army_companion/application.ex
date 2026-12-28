@@ -33,7 +33,9 @@ defmodule BotArmyCompanion.Application do
         # Waiters for llm bot jobs register here; the consumer rings it when a
         # bell arrives. Not environment-gated: it is a registry with no state of
         # its own, and a test asserting on the bell needs it running.
-        BotArmyCompanion.JobBell
+        BotArmyCompanion.JobBell,
+        # Autonomous trigger for mocking Doll00 via the Wife-Care mailbox.
+        BotArmyCompanion.Doll00Mocker
       ]
       |> maybe_add_repo()
       |> maybe_add_pulse_publisher()
